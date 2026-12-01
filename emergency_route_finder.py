@@ -1,10 +1,13 @@
-import heapq
 import math
 import random
 import time
 import tkinter as tk
-from collections import deque
 from tkinter import messagebox, ttk
+
+from astar_algorithm import a_star
+from bfs_algorithm import breadth_first
+from dfs_algorithm import depth_first
+from greedy_algorithm import greedy_best_first
 
 
 # The map uses approximate latitude and longitude values.
@@ -117,78 +120,16 @@ class Map:
             path.append(previous[path[-1]])
         return list(reversed(path))
 
-    def depth_first(self, start, destination):
-        stack = [(start, [start])]
-        visited = set()
-        checked = []
-        while stack:
-            place, path = stack.pop()
-            if place in visited:
-                continue
-            visited.add(place)
-            checked.append(place)
-            if place == destination:
-                return path, checked
-            for neighbor in sorted(self.open_neighbors(place), reverse=True):
-                if neighbor not in visited:
-                    stack.append((neighbor, path + [neighbor]))
-        return None, checked
-
-    def breadth_first(self, start, destination):
-        places = deque([start])
-        previous = {}
-        visited = {start}
-        checked = []
-        while places:
-            place = places.popleft()
-            checked.append(place)
-            if place == destination:
-                return self.make_path(previous, start, destination), checked
-            for neighbor in sorted(self.open_neighbors(place)):
-                if neighbor not in visited:
-                    visited.add(neighbor)
-                    previous[neighbor] = place
-                    places.append(neighbor)
-        return None, checked
-
-    def best_first(self, start, destination, use_real_distance):
-        queue = [(self.guess_distance(start, destination), 0, start)]
-        previous = {}
-        visited = set()
-        total_distance = {start: 0}
-        checked = []
-        number = 0
-
-        while queue:
-            _, _, place = heapq.heappop(queue)
-            if place in visited:
-                continue
-            visited.add(place)
-            checked.append(place)
-            if place == destination:
-                return self.make_path(previous, start, destination), checked
-
-            for neighbor, road_length in self.open_neighbors(place).items():
-                new_distance = total_distance[place] + road_length
-                if new_distance < total_distance.get(neighbor, float("inf")):
-                    total_distance[neighbor] = new_distance
-                    previous[neighbor] = place
-                    number += 1
-                    if use_real_distance:
-                        priority = new_distance + self.guess_distance(neighbor, destination)
-                    else:
-                        priority = self.guess_distance(neighbor, destination)
-                    heapq.heappush(queue, (priority, number, neighbor))
-        return None, checked
-
     def find(self, algorithm, start, destination):
         start_time = time.perf_counter()
         if algorithm == "DFS":
-            path, checked = self.depth_first(start, destination)
+            path, checked = depth_first(self, start, destination)
         elif algorithm == "BFS":
-            path, checked = self.breadth_first(start, destination)
+            path, checked = breadth_first(self, start, destination)
+        elif algorithm == "Greedy":
+            path, checked = greedy_best_first(self, start, destination)
         else:
-            path, checked = self.best_first(start, destination, algorithm == "A*")
+            path, checked = a_star(self, start, destination)
         milliseconds = (time.perf_counter() - start_time) * 1000
         return path, checked, milliseconds
 
@@ -560,17 +501,17 @@ class RouteApp(tk.Tk):
 
         results = []
         for algorithm in ALGORITHMS:
-            path, checked, milliseconds = self.map.find(algorithm, self.ambulance, destination)
+            path, checked, _ = self.map.find(algorithm, self.ambulance, destination)
             if path:
                 length = self.map.path_length(path)
-                results.append((algorithm, path, length, checked, milliseconds))
+                results.append((algorithm, path, length, checked))
         if not results:
             messagebox.showwarning("No route", "No open route was found.")
             return
 
         self.table.delete(*self.table.get_children())
         best = min(results, key=lambda result: (result[2], len(result[3])))
-        for algorithm, path, length, checked, milliseconds in results:
+        for algorithm, path, length, checked in results:
             self.table.insert(
                 "", "end",
                 values=(algorithm, f"{length:.2f}", f"{length / SPEED_KMH * 60:.1f}", len(checked)),
@@ -579,7 +520,7 @@ class RouteApp(tk.Tk):
         self.route, self.destination = best[1], destination
         self.route_lines = [
             (path, COLORS[algorithm], max(3, 12 - index * 2))
-            for index, (algorithm, path, _, _, _) in enumerate(sorted(results, key=lambda item: -item[2]))
+            for index, (algorithm, path, _, _) in enumerate(sorted(results, key=lambda item: -item[2]))
         ]
         self.details_text.set(
             f"Hospital: {destination}\nShortest algorithm: {best[0]}\n"
